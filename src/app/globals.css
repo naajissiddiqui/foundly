@@ -1,0 +1,151 @@
+@import "tailwindcss";
+
+:root {
+  --background: #ffffff;
+  --surface-ivory: #faf9f6;
+  --foreground: #111827;
+  --muted: #f9fafb;
+  --muted-foreground: #6b7280;
+  --border: #e5e7eb;
+  --accent: #18181b;
+  --accent-foreground: #ffffff;
+  --ease-editorial: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-sans);
+  --font-serif: var(--font-instrument-serif);
+}
+
+html,
+body {
+  background-color: #ffffff;
+  color: #111827;
+  font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+::selection {
+  background-color: #111827;
+  color: #ffffff;
+}
+
+@keyframes foundly-hero-line {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes foundly-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes foundly-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes foundly-popover {
+  from {
+    opacity: 0;
+    transform: translateY(-2px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes foundly-text-fade {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.motion-hero-line {
+  animation: foundly-hero-line 580ms var(--ease-editorial) both;
+}
+
+.motion-text-fade {
+  animation: foundly-text-fade 620ms var(--ease-editorial) both;
+}
+
+.motion-enter {
+  animation: foundly-enter 380ms var(--ease-editorial) both;
+}
+
+.motion-fade {
+  animation: foundly-fade 280ms var(--ease-editorial) both;
+}
+
+.motion-popover {
+  animation: foundly-popover 170ms var(--ease-editorial) both;
+}
+
+.motion-delay-1 {
+  animation-delay: 90ms;
+}
+
+.motion-delay-2 {
+  animation-delay: 180ms;
+}
+
+.motion-delay-3 {
+  animation-delay: 260ms;
+}
+
+.motion-delay-4 {
+  animation-delay: 340ms;
+}
+
+.motion-delay-5 {
+  animation-delay: 420ms;
+}
+
+.motion-delay-6 {
+  animation-delay: 500ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-hero-line,
+  .motion-text-fade,
+  .motion-enter,
+  .motion-fade,
+  .motion-popover {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
