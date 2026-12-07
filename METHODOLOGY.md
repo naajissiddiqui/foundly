@@ -5,15 +5,15 @@
 Foundly was designed around a single core principle: **high-signal startup outreach requires trust, explainability, and restraint**. Most candidate outreach tools optimize for volume—encouraging generic AI-generated blasts sent to guessed email addresses. In practice, early-stage founders immediately filter out templated flattery and hallucinated personalization.
 
 We inverted that workflow:
-1. Start with a structured, editable representation of the candidate (uploaded PDF resume or guided onboarding).
-2. Score startups using a deterministic, inspectable weighted model rather than an opaque black-box LLM score.
-3. Present startups alongside verified company facts and founder provenance—clearly separating what is known from what is unavailable.
-4. Generate concise cold emails strictly grounded in supplied context, with a reliable deterministic template fallback when LLM inference is unavailable.
-5. Restrict in-app sending exclusively to the candidate's own authenticated email address so drafts can be reviewed safely without spamming real founders.
+1. Start with a structured, editable representation of the candidate (uploaded PDF resume or guided profile editor).
+2. Score startups using a deterministic, inspectable 5-dimension weighted model rather than an opaque black-box LLM score.
+3. Present startups alongside sourced company facts and founder profiles—preserving data integrity and never fabricating unverified records.
+4. Generate thoughtful 150–200 word (4-paragraph) cold emails strictly grounded in supplied context and verified by an automated quality check, with a reliable deterministic fallback when LLM inference is unavailable.
+5. Enforce a strict server-side test-only email lock (`naajissiddiqui123@gmail.com`) via Nodemailer so drafts can be previewed in a real inbox without spamming founders.
 
 ## 2. Data sourcing
 
-The initial dataset focuses on real Indian startups across eight sectors: Artificial Intelligence, Developer Tools, Fintech, SaaS, Healthtech, E-commerce, Enterprise Technology, and Edtech, spanning Seed/Bootstrapped teams through late-stage growth startups.
+The dataset covers **30 curated Indian technology startups** and **59 founders** across nine sectors: Artificial Intelligence, Robotics & Artificial Intelligence, Developer Tools, Fintech, SaaS, Healthtech, E-commerce, Enterprise Technology, and Edtech, spanning early-stage/Seed teams through late-stage growth startups.
 
 Every record is backed by publicly verifiable sources:
 - Official company websites and product/about pages
@@ -53,33 +53,33 @@ Foundly intentionally does **not** run automated internet scrapers or guess pers
 ## 4. Matching and personalisation
 
 ### Deterministic Matching Engine
-Match scoring (`src/lib/matching.ts`) is 100% deterministic—no LLM is used for numerical scoring. Each startup receives a score out of 100 across five configurable weights:
-- **Technical / functional skill overlap (35%)**: Normalizes aliases (e.g., `reactjs` → `react`, `postgres` → `postgresql`, `ml` → `machine learning`) and awards full credit for exact matches plus half credit (0.5×) for adjacent cluster skills (e.g., `Next.js` ↔ `React`).
-- **Desired role alignment (25%)**: Compares the candidate's target roles against each startup's functional target roles.
-- **Industry preference (15%)**: Rewards exact sector matches and partial credit for adjacent domains (e.g., AI ↔ Developer Tools).
-- **Location preference (10%)**: Matches Indian metro hubs (normalizing Bengaluru/Bangalore, Gurugram/Delhi NCR) and remote/hybrid preferences.
-- **Project & experience relevance (15%)**: Evaluates candidate projects, internships, and work descriptions against the startup's stack and domain keywords.
+Match scoring (`src/lib/matching.ts`) is 100% deterministic—no LLM is used for numerical scoring. Each startup receives a score out of 100 across five weighted dimensions:
+- **Technical skills alignment (30%)**: Normalizes aliases (e.g., `reactjs` → `react`, `postgres` → `postgresql`, `ml` → `machine learning`) and awards full credit for exact matches plus capped partial credit (0.35×) for related cluster skills.
+- **Project & experience relevance (25%)**: Scores each project, internship, and work entry independently against startup technologies and filtered domain concepts (stripping generic stopwords and giving zero free baseline credit).
+- **Role / engineering opportunity relevance (20%)**: Compares desired roles against startup target functions, calibrated by the candidate's actual technical and project readiness for that company.
+- **Industry & domain interest (15%)**: Rewards exact preferred sector matches and adjacent domain overlap (e.g., AI ↔ Robotics & AI / Developer Tools).
+- **Education & location fit (10%)**: Evaluates relevant academic background, study/graduation status, and city/remote preferences.
 
-Crucially, missing profile sections score `0` (never inflated to 100%) and emit actionable `missingDataHints` so users see why a score is lower and what to fill in.
+Crucially, missing profile sections score `0` (never inflated) and emit actionable `missingDataHints` so candidates see what reduced a score and which specific evidence matched.
 
-### Grounded Email Personalisation
-Email generation (`src/lib/email-generator.ts`) accepts only structured candidate context, verified startup facts, founder summary, desired role, and match breakdown. Both the Groq prompt and the deterministic template fallback enforce:
-- Zero invented mutual connections, metrics, or product-usage claims
-- Concise structure (under 130 words) in three selectable styles (`Professional`, `Concise`, `Warm & conversational`)
-- Transparent explanation output (`personalisationAngle` and `personalisationReason`) plus clear labeling of whether AI or the fallback engine generated the copy.
+### Grounded Email Personalisation & Quality Validation
+Email generation (`src/lib/email-generator.ts`) accepts structured candidate education, relevant skills, ranked work experiences and projects, verified startup facts, founder summary, and desired role. Both the Groq LLM pipeline and the deterministic fallback enforce:
+- 4-paragraph candidate-to-founder structure targeting 150–200 words (never B2B sales/agency pitches or cliché filler)
+- Strict factual grounding verified by `validateGeneratedEmail()` (word count, 4-paragraph cadence, real project/internship citation, numeric metric verification against source records, and startup-only tech anti-attribution checks with up to 2 corrective regenerations)
+- Structured metadata (`personalisationAngle`, `personalisationReason`, `candidateFactsUsed`, `companyFactsUsed`) plus transparent AI vs. fallback tracking.
 
 ## 5. Tools and AI used
 
-- **Groq API (Open-Weight Instruction Models)**: Configured via `GROQ_API_KEY` and `GROQ_MODEL` (defaulting to `llama-3.3-70b-versatile`) with strict JSON output mode and a 12-second timeout.
-- **Deterministic Template Fallback**: Guarantees zero hard dependency on AI availability or keys; automatically activates when `GROQ_API_KEY` is missing, rate limits are hit, requests time out, or schema validation fails.
-- **PDF Parsing (`unpdf`)**: Serverless-compatible text extraction paired with deterministic regex/section parsing so nothing is hallucinated during resume import.
+- **Groq API (Open-Weight Instruction Models)**: Configured via `GROQ_API_KEY` and `GROQ_MODEL` with automatic fallback across available organization models (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`) and strict JSON output validation.
+- **Deterministic Fallback Engine**: Guarantees zero hard dependency on external AI availability; automatically produces 4-paragraph 150–200 word emails when `GROQ_API_KEY` is omitted, rate limits occur, or output fails quality validation.
+- **PDF Parsing (`unpdf`) + Grounded Education Extraction**: Serverless-compatible PDF text/link extraction paired with a multi-line structural parser and optional Groq education enrichment verified strictly against raw resume text.
 
 ## 6. Tech stack and architecture
 
 - **Next.js 16 (App Router) & TypeScript (strict)**: Unifies SSR/PPR pages and typed API Route Handlers in one deployable unit without separate backend microservices.
-- **MongoDB Atlas + Mongoose**: Flexible document storage for nested candidate education/projects alongside indexed collections (`Startup`, `Founder`, `SavedStartup`, `EmailDraft`, `OutreachActivity`) and a cached global connection helper (`src/lib/db.ts`).
-- **Tailwind CSS v4 + Radix UI + Recharts + Sonner**: Clean, restrained light-mode SaaS design system with responsive desktop sidebar and mobile drawer navigation.
-- **Security**: `bcryptjs` password hashing, `jose` HS256 HTTP-only cookies, Next.js 16 `proxy.ts`, Zod request validation, input/URL sanitization, per-user/IP sliding-window rate limiting, and server-side enforcement that test emails only target `session.email`.
+- **MongoDB Atlas + Mongoose**: Structured document storage for candidate education, experience, and projects alongside indexed collections (`Startup`, `Founder`, `SavedStartup`, `EmailDraft`, `OutreachActivity`) and a cached global connection helper (`src/lib/db.ts`).
+- **Tailwind CSS v4 + Radix UI + Geist Sans & Instrument Serif + Sonner**: Clean editorial design system with collapsible desktop sidebar, responsive mobile drawer, and consistent typography.
+- **Security**: `bcryptjs` password hashing, `jose` HS256 HTTP-only cookies, Next.js 16 `proxy.ts`, Zod request validation, input/URL sanitization, per-user/IP sliding-window rate limiting, and server-side enforcement that Nodemailer test sends only target `naajissiddiqui123@gmail.com`.
 
 ## 7. Costs
 
@@ -103,8 +103,8 @@ Running local syntax + DNS MX checks first before invoking paid verification API
 
 ## 8. Limitations and trade-offs
 
-- **No External Founder Delivery**: Deliberately restricted to self-test sends to prevent misuse and uphold responsible outreach standards.
-- **Rule-Based Resume Parsing vs. LLM Parsing**: Deterministic parsing avoids hallucinated resume entries and costs zero inference tokens, at the trade-off of needing user review for non-standard resume layouts or scanned PDFs.
+- **Self-Test Mailer Guard**: Email delivery routes to a fixed self-test recipient to prevent unintended live founder blasts while allowing end-to-end SMTP verification.
+- **Hybrid Rule-Based + Groq-Assisted PDF Parsing**: Deterministic extraction handles standard layouts without hallucination while optional Groq structured enrichment resolves multi-line education blocks; scanned/image-only PDFs still require manual review or editing.
 - **In-Memory Rate Limiter**: Lightweight and dependency-free for single-instance deployment; multi-region serverless scale would benefit from Redis/Upstash rate limiting later.
 - **Seed Dataset Size**: Focused on 30 well-verified Indian startups rather than hundreds of unverified scraped rows.
 

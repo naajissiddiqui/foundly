@@ -193,21 +193,3 @@ Run automated tests and production build verification:
 npm test
 npm run build
 ```
-
-## 12. Vercel Deployment
-
-1. Push the repository to GitHub/GitLab/Bitbucket (ensure `.env` and `.env.local` are excluded via `.gitignore`).
-2. Import the repository into [Vercel](https://vercel.com/) with the default Next.js framework preset (`npm run build`).
-3. Configure the following Environment Variables in Vercel Project Settings:
-   - Required: `MONGODB_URI`, `SESSION_SECRET` (at least 16 random characters), `NEXT_PUBLIC_APP_URL` (your `https://<project>.vercel.app` URL)
-   - Optional: `GROQ_API_KEY`, `GROQ_MODEL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `TEST_EMAIL_RECIPIENT`
-4. Ensure MongoDB Atlas Network Access allows connections from Vercel (`0.0.0.0/0` in Atlas IP Access List, protected by database credentials).
-5. Run `npm run seed` once against your production `MONGODB_URI` to populate the 30 startups and 59 founders.
-6. Deploy and verify `/api/health` returns `{ "status": "ok", "database": "connected" }`.
-
-## 13. Limitations
-
-- **No Live Founder Sending**: Test sending is intentionally restricted strictly to the fixed test inbox (`naajissiddiqui123@gmail.com`).
-- **No Automated Email Scraping or Live Verification**: Founder records mark unverified/undisclosed personal emails honestly as `unavailable` or `unknown` rather than guessing addresses.
-- **Single-Node Rate Limiting**: `src/lib/rate-limit.ts` uses an in-memory map suitable for MVP/single-instance use; distributed multi-region enforcement would require an external store.
-- **Rule-Based PDF Resume Parsing**: Scanned/image-only PDFs contain no selectable text and require manual review/editing.
