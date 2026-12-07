@@ -71,8 +71,8 @@ export async function GET() {
     }))
     .sort((a, b) => b.match.totalScore - a.match.totalScore);
 
-  const strongMatchesCount = scoredStartups.filter((s) => s.match.totalScore >= 75).length;
-  const goodMatchesCount = scoredStartups.filter((s) => s.match.totalScore >= 55).length;
+  const strongMatchesCount = scoredStartups.filter((s) => s.match.totalScore >= 70).length;
+  const goodMatchesCount = scoredStartups.filter((s) => s.match.totalScore >= 50).length;
 
   const statusCounts = {
     draft: 0,

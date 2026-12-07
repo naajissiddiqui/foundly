@@ -52,9 +52,9 @@ export function StartupRow({
   const category = startup.match.category ?? getMatchCategory(startup.match.totalScore);
 
   const scoreTone =
-    startup.match.totalScore >= 75
+    startup.match.totalScore >= 70
       ? "text-emerald-700"
-      : startup.match.totalScore >= 55
+      : startup.match.totalScore >= 50
       ? "text-neutral-950"
       : "text-neutral-500";
 

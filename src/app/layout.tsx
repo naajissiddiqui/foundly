@@ -16,7 +16,7 @@ const instrumentSerif = Instrument_Serif({
 });
 
 export const metadata: Metadata = {
-  title: "Foundly — Indian Startup Discovery & Founder Outreach",
+  title: "Foundly - Indian Startup Discovery & Founder Outreach",
   description:
     "Discover high-fit Indian startups, understand why they match your background, and craft grounded cold emails to founders.",
 };

@@ -194,7 +194,7 @@ export default function DashboardPage() {
             {data.stats.totalStartups}
           </p>
           <p className="mt-1 text-xs text-neutral-500">
-            {data.stats.strongMatches} strong match{data.stats.strongMatches === 1 ? "" : "es"} (75%+)
+            {data.stats.strongMatches} strong match{data.stats.strongMatches === 1 ? "" : "es"} (70%+)
           </p>
         </div>
 
