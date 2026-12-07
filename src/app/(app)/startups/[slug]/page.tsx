@@ -55,6 +55,8 @@ interface DraftRecord {
   body: string;
   personalisationAngle: string;
   personalisationReason: string;
+  candidateFactsUsed?: string[];
+  companyFactsUsed?: string[];
   generationMethod: "ai" | "template_fallback";
   modelUsed: string | null;
   status: string;
@@ -119,11 +121,17 @@ export default function StartupDetailPage() {
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
+  const [savedBaseline, setSavedBaseline] = useState<{ subject: string; body: string }>({
+    subject: "",
+    body: "",
+  });
 
   const [generating, setGenerating] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [sendingTest, setSendingTest] = useState(false);
   const [confirmSendOpen, setConfirmSendOpen] = useState(false);
+  const [confirmRegenerateOpen, setConfirmRegenerateOpen] = useState(false);
+  const [pendingRegenerateMode, setPendingRegenerateMode] = useState<boolean>(true);
   const [sendSuccessMessage, setSendSuccessMessage] = useState<string | null>(null);
   const [sendErrorMessage, setSendErrorMessage] = useState<string | null>(null);
   const [togglingSave, setTogglingSave] = useState(false);
@@ -154,6 +162,7 @@ export default function StartupDetailPage() {
           setDesiredRole(latest.desiredRole);
           setSubject(latest.subject);
           setBody(latest.body);
+          setSavedBaseline({ subject: latest.subject, body: latest.body });
         } else {
           const initialEmails = json.founders[0] ? getFounderEmails(json.founders[0]) : [];
           setSelectedFounderEmail(initialEmails[0] ?? "");
@@ -196,11 +205,25 @@ export default function StartupDetailPage() {
     setSelectedFounderEmail(nextEmails[0] ?? "");
   }
 
+  const hasManualEdits =
+    (subject.length > 0 || body.length > 0) &&
+    (subject !== savedBaseline.subject || body !== savedBaseline.body);
+
+  function requestGenerateEmail(isRegenerate: boolean) {
+    if (hasManualEdits) {
+      setPendingRegenerateMode(isRegenerate);
+      setConfirmRegenerateOpen(true);
+      return;
+    }
+    void handleGenerateEmail(isRegenerate);
+  }
+
   async function handleGenerateEmail(isRegenerate = false) {
     if (!data || !selectedFounderId) {
       toast.error("Please select a founder first.");
       return;
     }
+    setConfirmRegenerateOpen(false);
     setGenerating(true);
 
     try {
@@ -212,7 +235,7 @@ export default function StartupDetailPage() {
           founderId: selectedFounderId,
           targetFounderEmail: selectedFounderEmail || null,
           desiredRole: desiredRole || "Software Engineer",
-          style: "concise",
+          style: "professional",
           saveDraft: true,
           ...(isRegenerate && activeDraftId ? { draftId: activeDraftId } : {}),
         }),
@@ -224,6 +247,8 @@ export default function StartupDetailPage() {
           body: string;
           personalisationAngle: string;
           personalisationReason: string;
+          candidateFactsUsed?: string[];
+          companyFactsUsed?: string[];
           generationMethod: "ai" | "template_fallback";
           modelUsed: string | null;
           fallbackReason?: string;
@@ -238,6 +263,10 @@ export default function StartupDetailPage() {
 
       setSubject(json.generated.subject);
       setBody(json.generated.body);
+      setSavedBaseline({
+        subject: json.generated.subject,
+        body: json.generated.body,
+      });
       if (json.draft) {
         setActiveDraftId(json.draft._id);
         if (json.draft.targetFounderEmail !== undefined) {
@@ -281,7 +310,7 @@ export default function StartupDetailPage() {
             startupId: data.startup._id,
             founderId: selectedFounderId,
             targetFounderEmail: selectedFounderEmail || null,
-            style: "concise",
+            style: "professional",
             desiredRole: desiredRole || "Software Engineer",
             subject,
             body,
@@ -296,6 +325,7 @@ export default function StartupDetailPage() {
         if (!res.ok || !json.draft) throw new Error("Failed");
         setActiveDraftId(json.draft._id);
       }
+      setSavedBaseline({ subject, body });
       toast.success("Draft saved to Outreach Tracker");
     } catch {
       toast.error("Could not save draft.");
@@ -616,7 +646,7 @@ export default function StartupDetailPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
-                onClick={() => handleGenerateEmail(false)}
+                onClick={() => requestGenerateEmail(false)}
                 disabled={generating}
               >
                 {generating ? (
@@ -630,7 +660,7 @@ export default function StartupDetailPage() {
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => handleGenerateEmail(true)}
+                  onClick={() => requestGenerateEmail(true)}
                   disabled={generating}
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
@@ -656,13 +686,21 @@ export default function StartupDetailPage() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="email-body">Email Body</Label>
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="email-body">Email Body</Label>
+                  {body.trim().length > 0 && (
+                    <span className="text-xs text-neutral-500 tabular-nums">
+                      {body.trim().split(/\s+/).filter(Boolean).length} words
+                    </span>
+                  )}
+                </div>
                 <Textarea
                   id="email-body"
-                  rows={10}
+                  rows={12}
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
                   placeholder="Generated email will appear here for review and editing..."
+                  className="leading-relaxed"
                 />
               </div>
             </div>
@@ -775,6 +813,39 @@ export default function StartupDetailPage() {
                 {sendingTest ? "Sending..." : "Confirm & Send"}
               </Button>
             </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirmation Dialog before overwriting manual email edits */}
+      <Dialog
+        open={confirmRegenerateOpen}
+        onOpenChange={(open) => !generating && setConfirmRegenerateOpen(open)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Replace your manual edits?</DialogTitle>
+            <DialogDescription>
+              You have manually edited the subject or body of this email. Regenerating will replace your current edits with a newly generated draft.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setConfirmRegenerateOpen(false)}
+              disabled={generating}
+            >
+              Keep My Edits
+            </Button>
+            <Button
+              type="button"
+              onClick={() => void handleGenerateEmail(pendingRegenerateMode)}
+              disabled={generating}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Replace &amp; Regenerate
+            </Button>
           </div>
         </DialogContent>
       </Dialog>

@@ -120,6 +120,8 @@ export async function POST(request: Request) {
       body: sanitizeText(data.body, 6000),
       personalisationAngle: sanitizeText(data.personalisationAngle, 400),
       personalisationReason: sanitizeText(data.personalisationReason, 1000),
+      candidateFactsUsed: (data.candidateFactsUsed ?? []).map((item) => sanitizeText(item, 300)),
+      companyFactsUsed: (data.companyFactsUsed ?? []).map((item) => sanitizeText(item, 300)),
       generationMethod: data.generationMethod,
       modelUsed: data.modelUsed ?? null,
       status: data.status ?? "draft",

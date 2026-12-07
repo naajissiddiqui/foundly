@@ -171,27 +171,8 @@ export async function sendSafeTestEmail(
     socketTimeout: 15000,
   });
 
-  const testSubject = `[Foundly Test] ${params.subject}`;
-  const bannerText = [
-    "--- FOUNDLY TEST-ONLY EMAIL ---",
-    `Prepared by: ${params.senderName} (${params.senderEmail})`,
-    `Draft context: ${params.founderName} at ${params.startupName}`,
-    `Fixed test recipient: ${recipient}`,
-    "Note: Foundly never sends emails directly to startup founders.",
-    "-------------------------------",
-    "",
-  ].join("\n");
-
   const htmlBody = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #171717; max-width: 640px; line-height: 1.6;">
-      <div style="background: #f5f5f5; border: 1px solid #e5e5e5; border-radius: 6px; padding: 12px 16px; margin-bottom: 20px; font-size: 13px; color: #525252;">
-        <strong>Foundly Test-Only Email</strong><br />
-        Prepared by <strong>${escapeHtml(params.senderName)}</strong> (${escapeHtml(params.senderEmail)}) for draft review.<br />
-        Intended founder context: <strong>${escapeHtml(params.founderName)}</strong> at <strong>${escapeHtml(params.startupName)}</strong>.<br />
-        Strictly delivered to fixed test inbox: <strong>${escapeHtml(recipient)}</strong>.
-      </div>
-      <div style="white-space: pre-wrap; font-size: 15px;">${escapeHtml(params.body)}</div>
-    </div>
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #171717; max-width: 640px; line-height: 1.6; white-space: pre-wrap; font-size: 15px;">${escapeHtml(params.body)}</div>
   `;
 
   try {
@@ -200,8 +181,8 @@ export async function sendSafeTestEmail(
     const info = await transporter.sendMail({
       from: env.SMTP_FROM || env.SMTP_USER,
       to: recipient,
-      subject: testSubject,
-      text: `${bannerText}${params.body}`,
+      subject: params.subject,
+      text: params.body,
       html: htmlBody,
     });
 

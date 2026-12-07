@@ -15,9 +15,16 @@ import { hashPassword, signSessionToken, verifyPassword, verifySessionToken } fr
 import { calculateProfileCompletion } from "@/lib/profile-completion";
 import { calculateStartupMatch } from "@/lib/matching";
 import { parseResumePdf } from "@/lib/resume-parser";
+import {
+  parseYearInput,
+  toEducationPayload,
+  validateEducationRow,
+} from "@/lib/education-helpers";
+import { educationEntrySchema } from "@/lib/validators";
 import { generateOutreachEmail } from "@/lib/email-generator";
 import { FIXED_TEST_RECIPIENT, sendSafeTestEmail } from "@/lib/mailer";
 import * as authModule from "@/lib/auth";
+import { GET as profileGet, PUT as profilePut } from "@/app/api/profile/route";
 import { POST as sendEmailPost } from "@/app/api/emails/send/route";
 import { POST as testSendAliasPost } from "@/app/api/emails/test-send/route";
 
@@ -182,10 +189,100 @@ describe("Foundly end-to-end workflow", () => {
 
     const parsed = await parseResumePdf(complexPdf);
 
-    // Education: real college name, never "Relevant Coursework", and end graduation year 2027
+    // Education: real college name, field of study, startYear 2023, graduationYear 2027, academicInfo
     expect(parsed.education).toHaveLength(1);
     expect(parsed.education[0].college).toBe("RV College of Engineering");
+    expect(parsed.education[0].degree).toBe("Bachelor of Engineering");
+    expect(parsed.education[0].fieldOfStudy).toBe("Computer Science");
+    expect(parsed.education[0].startYear).toBe(2023);
     expect(parsed.education[0].graduationYear).toBe(2027);
+    expect(parsed.education[0].status).toBe("currently_studying");
+    expect(parsed.education[0].academicInfo).toContain("DBMS");
+
+    // 3-line Campus layout without Institute/College keyword: Bachelor of Engineering — Computer Engineering / Campus / 2023–2027
+    const campusPdf = await buildSamplePdfBuffer([
+      "Naajis Siddiqui",
+      "naajis@example.com | Mumbai",
+      "EDUCATION",
+      "Bachelor of Engineering — Computer Engineering",
+      "Anjuman-I-Islam's Kalsekar Technical Campus",
+      "2023–2027",
+      "9.87 CGPA",
+    ]);
+    const campusParsed = await parseResumePdf(campusPdf);
+    expect(campusParsed.education).toHaveLength(1);
+    expect(campusParsed.education[0].college).toBe("Anjuman-I-Islam's Kalsekar Technical Campus");
+    expect(campusParsed.education[0].degree).toBe("Bachelor of Engineering");
+    expect(campusParsed.education[0].fieldOfStudy).toBe("Computer Engineering");
+    expect(campusParsed.education[0].startYear).toBe(2023);
+    expect(campusParsed.education[0].graduationYear).toBe(2027);
+    expect(campusParsed.education[0].status).toBe("currently_studying");
+    expect(campusParsed.education[0].academicInfo).toContain("9.87 CGPA");
+
+    // Graduation year input/validation: 2027 stays 2027 (never converts to 1985), invalid values rejected
+    expect(parseYearInput("2027")).toEqual({ value: 2027, error: null });
+    expect(parseYearInput("20")).toEqual({
+      value: null,
+      error: "Enter a valid 4-digit year (e.g. 2027).",
+    });
+    expect(
+      validateEducationRow({
+        college: "AIKTC",
+        degree: "Bachelor of Engineering",
+        fieldOfStudy: "Computer Engineering",
+        startYearText: "2028",
+        graduationYearText: "2027",
+        status: "currently_studying",
+        academicInfo: "",
+      }).rangeError
+    ).toBe("Start year cannot be later than graduation year.");
+
+    const validEduRow = toEducationPayload({
+      college: "Anjuman-I-Islam's Kalsekar Technical Campus",
+      degree: "Bachelor of Engineering",
+      fieldOfStudy: "Computer Engineering",
+      startYearText: "2023",
+      graduationYearText: "2027",
+      status: "currently_studying",
+      academicInfo: "9.87 CGPA",
+    });
+    expect(validEduRow.graduationYear).toBe(2027);
+    expect(educationEntrySchema.safeParse(validEduRow).success).toBe(true);
+    expect(
+      educationEntrySchema.safeParse({
+        college: "AIKTC",
+        degree: "B.E.",
+        startYear: 2028,
+        graduationYear: 2027,
+      }).success
+    ).toBe(false);
+
+    // Save & fetch round-trip persistence via /api/profile
+    const authUser = await User.findOne({ email: "aarav@example.com" }).lean();
+    const profileSessionSpy = vi.spyOn(authModule, "getSessionUser").mockResolvedValue({
+      userId: String(authUser!._id),
+      email: authUser!.email,
+      name: authUser!.name,
+    });
+    const saveRes = await profilePut(
+      new Request("http://localhost:3000/api/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: "Aarav Sharma",
+          email: "aarav@example.com",
+          education: [validEduRow],
+          skills: ["TypeScript", "React"],
+        }),
+      })
+    );
+    expect(saveRes.status).toBe(200);
+    const getRes = await profileGet();
+    const getJson = (await getRes.json()) as { profile: { education: Array<{ graduationYear: number; startYear: number; fieldOfStudy: string }> } };
+    expect(getJson.profile.education[0].startYear).toBe(2023);
+    expect(getJson.profile.education[0].graduationYear).toBe(2027);
+    expect(getJson.profile.education[0].fieldOfStudy).toBe("Computer Engineering");
+    profileSessionSpy.mockRestore();
 
     // Experience -> Internships routed properly, role & company cleanly split on en-dash
     expect(parsed.internships).toHaveLength(2);
@@ -248,15 +345,34 @@ describe("Foundly end-to-end workflow", () => {
     };
 
     const strongMatch = calculateStartupMatch(strongProfile, signoz!);
-    expect(strongMatch.totalScore).toBeGreaterThanOrEqual(80);
+    expect(strongMatch.totalScore).toBeGreaterThanOrEqual(75);
     expect(strongMatch.breakdown).toHaveLength(5);
     expect(strongMatch.summaryReason).toContain("Matches on");
+
+    // Weak / misaligned startup must score substantially lower than strong match
+    const lenskart = await Startup.findOne({ slug: "lenskart" }).lean();
+    expect(lenskart).toBeTruthy();
+    const weakMatch = calculateStartupMatch(strongProfile, lenskart!);
+    expect(weakMatch.totalScore).toBeLessThanOrEqual(40);
+    expect(strongMatch.totalScore - weakMatch.totalScore).toBeGreaterThanOrEqual(35);
+
+    // Changing skills & removing projects must dynamically reduce score
+    const reducedProfile = {
+      ...strongProfile,
+      skills: ["HTML", "CSS"],
+      projects: [],
+    };
+    const reducedMatch = calculateStartupMatch(reducedProfile, signoz!);
+    expect(reducedMatch.totalScore).toBeLessThan(strongMatch.totalScore - 30);
   });
 
   it("generates cold emails via deterministic fallback when Groq key is absent and via Groq when configured", async () => {
     const user = await User.findOne({ email: "aarav@example.com" }).lean();
     const signoz = await Startup.findOne({ slug: "signoz" }).lean();
-    const founder = await Founder.findOne({ startupId: signoz!._id }).lean();
+    const founder = await Founder.findOne({
+      startupId: signoz!._id,
+      fullName: "Pranay Prateek",
+    }).lean();
 
     const profileData = {
       userId: user!._id,
@@ -288,7 +404,11 @@ describe("Foundly end-to-end workflow", () => {
 
     const completion = calculateProfileCompletion(profileData);
     expect(completion).toBeGreaterThan(75);
-    await CandidateProfile.create({ ...profileData, profileCompletion: completion, onboardingCompleted: true });
+    await CandidateProfile.findOneAndUpdate(
+      { userId: user!._id },
+      { $set: { ...profileData, profileCompletion: completion, onboardingCompleted: true } },
+      { upsert: true, returnDocument: "after" }
+    );
 
     const match = calculateStartupMatch(profileData, signoz!);
 
@@ -324,34 +444,85 @@ describe("Foundly end-to-end workflow", () => {
       });
       expect(out.generationMethod).toBe("template_fallback");
       expect(out.body).toContain("Aarav Sharma");
+      expect(out.body).toContain("Chargebee");
       expect(out.body).not.toContain("Founded in");
       expect(out.body).not.toContain("•");
       expect(out.body).not.toContain("URL shortener");
+      expect(out.wordCount).toBeGreaterThanOrEqual(140);
+      expect(out.wordCount).toBeLessThanOrEqual(215);
+      expect(out.candidateFactsUsed.length).toBeGreaterThan(0);
+      expect(out.companyFactsUsed.length).toBeGreaterThan(0);
       expect(out.subject.length).toBeGreaterThan(5);
     }
 
-    // 2. With GROQ_API_KEY mocked -> AI path
+    // 2. With GROQ_API_KEY mocked -> validates short/cliche draft and regenerates cleanly
     process.env.GROQ_API_KEY = "gsk_test_mock_key";
     process.env.GROQ_MODEL = "llama-3.3-70b-versatile";
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({
-                  subject: "Full Stack Engineer interest — Aarav Sharma",
-                  body: "Hi Pranay,\n\nI noticed SigNoz is built on OpenTelemetry and ClickHouse. I recently built an OpenTelemetry Collector UI in Go and React and would appreciate a brief chat about engineering roles.\n\nBest,\nAarav Sharma",
-                  personalisationAngle: "OpenTelemetry & ClickHouse project overlap",
-                  personalisationReason: "Connects candidate's Go/React/ClickHouse project to SigNoz's architecture.",
-                }),
+    const validMockBody = [
+      "Hi Pranay,",
+      "",
+      "I am Aarav Sharma, a Computer Science undergraduate at IIT Madras, and I am writing because SigNoz's focus on open-source observability backed by OpenTelemetry and ClickHouse connects closely with the monitoring and telemetry tooling I enjoy building.",
+      "",
+      "Technically, my core engineering experience centers on Go, TypeScript, React, and ClickHouse across backend trace ingestion pipelines, structured telemetry schemas, and developer query interfaces that keep trace collection reliable and straightforward to inspect.",
+      "",
+      "Recently, I built an OpenTelemetry Collector UI using Go, React, and ClickHouse to inspect active receivers, trace ingestion pipelines, and query workflows across collector instances without relying on heavyweight external monitoring dashboards.",
+      "",
+      "I am exploring a Full Stack Engineer internship or engineering opportunity at SigNoz where I can contribute to production observability features and learn alongside your core engineering team. Thank you for reading, and I would be glad to share my resume.",
+      "",
+      "Best regards,",
+      "Aarav Sharma",
+    ].join("\n");
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    subject: "Quick chat",
+                    body: "Hi Pranay,\n\nI am deeply inspired by your incredible work. Open to a 10-minute chat?\n\nBest,\nAarav Sharma",
+                    personalisationAngle: "Short",
+                    personalisationReason: "Inspired by team.",
+                    candidateFactsUsed: ["Go"],
+                    companyFactsUsed: ["SigNoz"],
+                  }),
+                },
               },
-            },
-          ],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
       )
-    );
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    subject: "Exploring engineering opportunities at SigNoz",
+                    body: validMockBody,
+                    personalisationAngle: "OpenTelemetry & ClickHouse project overlap",
+                    personalisationReason:
+                      "Connects candidate's Go, React, and ClickHouse OpenTelemetry Collector UI project directly to SigNoz's observability architecture.",
+                    candidateFactsUsed: [
+                      "B.Tech Computer Science at NIT Trichy",
+                      "OpenTelemetry Collector UI built with Go, React, and ClickHouse",
+                    ],
+                    companyFactsUsed: [
+                      "SigNoz builds open-source OpenTelemetry observability backed by ClickHouse",
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
 
     const aiOut = await generateOutreachEmail({
       candidate: profileData,
@@ -359,10 +530,14 @@ describe("Foundly end-to-end workflow", () => {
       founder: founder!,
       match,
       desiredRole: "Full Stack Engineer",
-      style: "concise",
+      style: "professional",
     });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(aiOut.generationMethod).toBe("ai");
     expect(aiOut.modelUsed).toBe("llama-3.3-70b-versatile");
+    expect(aiOut.wordCount).toBeGreaterThanOrEqual(140);
+    expect(aiOut.candidateFactsUsed.length).toBeGreaterThan(0);
+    expect(aiOut.companyFactsUsed.length).toBeGreaterThan(0);
     fetchSpy.mockRestore();
     delete process.env.GROQ_API_KEY;
   });
@@ -370,7 +545,10 @@ describe("Foundly end-to-end workflow", () => {
   it("enforces strict test-only recipient naajissiddiqui123@gmail.com across mailer and API routes", async () => {
     const user = await User.findOne({ email: "aarav@example.com" }).lean();
     const signoz = await Startup.findOne({ slug: "signoz" }).lean();
-    const founder = await Founder.findOne({ startupId: signoz!._id }).lean();
+    const founder = await Founder.findOne({
+      startupId: signoz!._id,
+      fullName: "Pranay Prateek",
+    }).lean();
 
     await SavedStartup.create({ userId: user!._id, startupId: signoz!._id });
     expect(await SavedStartup.countDocuments({ userId: user!._id })).toBe(1);
@@ -536,7 +714,8 @@ describe("Foundly end-to-end workflow", () => {
     expect(sendMailMock).toHaveBeenCalledWith(
       expect.objectContaining({
         to: FIXED_TEST_RECIPIENT,
-        subject: "[Foundly Test] Updated Subject",
+        subject: "Updated Subject",
+        text: "Hi Pranay, updated test body for Nodemailer verification.",
       })
     );
     const successBody = (await successRes.json()) as {

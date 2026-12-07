@@ -22,6 +22,8 @@ export interface IEmailDraft {
   body: string;
   personalisationAngle: string;
   personalisationReason: string;
+  candidateFactsUsed: string[];
+  companyFactsUsed: string[];
   generationMethod: EmailGenerationMethod;
   modelUsed: string | null;
   status: OutreachStatus;
@@ -54,6 +56,8 @@ const EmailDraftSchema = new Schema<IEmailDraft>(
     body: { type: String, required: true, trim: true, maxlength: 6000 },
     personalisationAngle: { type: String, required: true, trim: true, maxlength: 400 },
     personalisationReason: { type: String, required: true, trim: true, maxlength: 1000 },
+    candidateFactsUsed: { type: [String], default: [] },
+    companyFactsUsed: { type: [String], default: [] },
     generationMethod: {
       type: String,
       enum: ["ai", "template_fallback"],
