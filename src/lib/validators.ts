@@ -14,12 +14,39 @@ export const loginSchema = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
-export const educationEntrySchema = z.object({
-  college: z.string().trim().min(1).max(200),
-  degree: z.string().trim().min(1).max(150),
-  fieldOfStudy: z.string().trim().max(150).nullable().optional(),
-  graduationYear: z.coerce.number().int().min(1970).max(2040).nullable().optional(),
-});
+const nullableYearSchema = z
+  .preprocess((val) => {
+    if (val === undefined || val === null) return null;
+    if (typeof val === "string") {
+      const trimmed = val.trim();
+      if (!trimmed) return null;
+      if (!/^\d{4}$/.test(trimmed)) return Number.NaN;
+      return Number.parseInt(trimmed, 10);
+    }
+    return val;
+  }, z.number().int("Year must be a 4-digit integer").min(1950, "Year must be 1950 or later").max(2040, "Year must be 2040 or earlier").nullable())
+  .optional();
+
+export const educationEntrySchema = z
+  .object({
+    college: z.string().trim().min(1, "Institution name is required").max(200),
+    degree: z.string().trim().min(1, "Degree is required").max(150),
+    fieldOfStudy: z.string().trim().max(150).nullable().optional(),
+    startYear: nullableYearSchema,
+    graduationYear: nullableYearSchema,
+    status: z.enum(["currently_studying", "graduated"]).nullable().optional(),
+    academicInfo: z.string().trim().max(300).nullable().optional(),
+  })
+  .refine(
+    (entry) =>
+      entry.startYear == null ||
+      entry.graduationYear == null ||
+      entry.startYear <= entry.graduationYear,
+    {
+      message: "Start year cannot be later than graduation year.",
+      path: ["startYear"],
+    }
+  );
 
 export const experienceEntrySchema = z.object({
   company: z.string().trim().min(1).max(160),
@@ -77,6 +104,8 @@ export const createDraftSchema = z.object({
   body: z.string().trim().min(10).max(6000),
   personalisationAngle: z.string().trim().min(3).max(400),
   personalisationReason: z.string().trim().min(3).max(1000),
+  candidateFactsUsed: z.array(z.string().trim().max(300)).max(12).optional().default([]),
+  companyFactsUsed: z.array(z.string().trim().max(300)).max(12).optional().default([]),
   generationMethod: z.enum(["ai", "template_fallback"]),
   modelUsed: z.string().trim().max(120).nullable().optional(),
   status: z

@@ -1,4 +1,11 @@
-import type { IEducationEntry, IExperienceEntry, IProjectEntry } from "@/models/CandidateProfile";
+import { z } from "zod";
+import type {
+  EducationStatus,
+  IEducationEntry,
+  IExperienceEntry,
+  IProjectEntry,
+} from "@/models/CandidateProfile";
+import { getEnv, getGroqModel } from "./env";
 import { sanitizeHttpUrl, sanitizeStringList, sanitizeText } from "./sanitize";
 
 export const MAX_RESUME_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -286,8 +293,12 @@ function detectSectionHeader(line: string): SectionKey | null {
     .replace(/[:\-_|•]+$/, "")
     .trim();
 
-  if (clean.length === 0 || clean.length > 42) return null;
-  if (/^(education|academic background|academics|academic qualifications)$/.test(clean)) {
+  if (clean.length === 0 || clean.length > 48) return null;
+  if (
+    /^(education|educational qualifications?|academic background|academics|academic qualifications?|academic details|education & certifications?|education & coursework|scholastic background)$/.test(
+      clean
+    )
+  ) {
     return "education";
   }
   if (/^(internships?|summer internships?|industrial training)$/.test(clean)) {
@@ -342,99 +353,282 @@ function isCourseworkOrGradeLine(line: string): boolean {
   );
 }
 
-function extractEndGraduationYear(text: string): number | null {
-  const rangeMatch = text.match(
-    /(?:20\d{2}|19\d{2})\s*[-–—to]+\s*(?:Present|Current|(?:Expected|May|Jun|June|Jul|July|Aug|Dec)?\s*(20\d{2}))/i
-  );
-  if (rangeMatch && rangeMatch[1]) {
-    return Number(rangeMatch[1]);
-  }
-  const allYears = Array.from(text.matchAll(/\b(20\d{2}|19\d{2})\b/g)).map((m) => Number(m[1]));
-  if (allYears.length === 0) return null;
-  // In a start-end range without regex capture, the largest year is the graduation year
-  return Math.max(...allYears);
+const INSTITUTION_INDICATOR_REGEX =
+  /\b(IIT|NIT|IIIT|BITS|VIT|SRM|DTU|NSUT|IIEST|RVCE|PES|BMS|AIKTC|University|Institute|College|School|Campus|Vidyalaya|Mahavidyalaya|Academy|Polytechnic)\b/i;
+
+const DEGREE_LINE_REGEX =
+  /(?:B\.?\s*Tech|M\.?\s*Tech|B\.?\s*E\.?|M\.?\s*E\.?|B\.?\s*Sc|M\.?\s*Sc|B\.?\s*Com|M\.?\s*Com|B\.?\s*B\.?\s*A|M\.?\s*B\.?\s*A|BCA|MCA|MBA|Ph\.?\s*D|B\.?\s*Des|M\.?\s*Des|Bachelor(?:'s)?(?:\s+of\s+[A-Za-z&\s]+)?|Master(?:'s)?(?:\s+of\s+[A-Za-z&\s]+)?|Diploma(?:\s+in\s+[A-Za-z&\s]+)?|Higher\s+Secondary|Senior\s+Secondary)/i;
+
+function isYearOrGradeOnlyLine(line: string): boolean {
+  const stripped = line
+    .replace(DATE_RANGE_REGEX, "")
+    .replace(/\b(?:19|20)\d{2}\b/g, "")
+    .replace(/\b(?:Expected|Graduating|Present|Current|Ongoing|May|Jun|June|Jul|July|Aug|August|Sep|Sept|September|Oct|October|Nov|November|Dec|December)\b/gi, "")
+    .replace(/\b(?:CGPA|GPA|SGPA|Percentage|Score|Marks)\b[:\-/\s\d.]*/gi, "")
+    .replace(/[|—–\-(),:/.\s\d%]/g, "")
+    .trim();
+  return stripped.length === 0;
 }
 
-function parseEducation(lines: string[]): IEducationEntry[] {
+export function extractEducationYearsAndStatus(text: string): {
+  startYear: number | null;
+  graduationYear: number | null;
+  status: EducationStatus | null;
+} {
+  const currentYear = new Date().getFullYear();
+
+  const ongoingRangeMatch = text.match(
+    /\b((?:19|20)\d{2})\s*[-–—to]+\s*(Present|Current|Ongoing|Now)\b/i
+  );
+  if (ongoingRangeMatch) {
+    return {
+      startYear: Number.parseInt(ongoingRangeMatch[1], 10),
+      graduationYear: null,
+      status: "currently_studying",
+    };
+  }
+
+  const rangeMatch = text.match(
+    /(?:(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+)?((?:19|20)\d{2})\s*[-–—to]+\s*(?:(?:Expected|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+)?((?:19|20)\d{2})\b/i
+  );
+  if (rangeMatch) {
+    const start = Number.parseInt(rangeMatch[1], 10);
+    const end = Number.parseInt(rangeMatch[2], 10);
+    if (start <= end) {
+      const explicitExpected = /\b(Expected|Pursuing|Currently)\b/i.test(text);
+      return {
+        startYear: start,
+        graduationYear: end,
+        status: explicitExpected || end >= currentYear ? "currently_studying" : "graduated",
+      };
+    }
+  }
+
+  const expectedSingleMatch = text.match(
+    /\b(?:Expected|Graduating|Class\s+of)\s*(?:Graduation)?\s*[:\-]?\s*(?:(?:May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Dec(?:ember)?)\s+)?((?:19|20)\d{2})\b/i
+  );
+  if (expectedSingleMatch) {
+    const grad = Number.parseInt(expectedSingleMatch[1], 10);
+    return {
+      startYear: null,
+      graduationYear: grad,
+      status: grad >= currentYear ? "currently_studying" : "graduated",
+    };
+  }
+
+  const allYears = Array.from(text.matchAll(/\b((?:19|20)\d{2})\b/g)).map((m) =>
+    Number.parseInt(m[1], 10)
+  );
+  if (allYears.length >= 2) {
+    const start = Math.min(...allYears);
+    const end = Math.max(...allYears);
+    return {
+      startYear: start,
+      graduationYear: end,
+      status: end >= currentYear ? "currently_studying" : "graduated",
+    };
+  }
+  if (allYears.length === 1) {
+    const single = allYears[0];
+    return {
+      startYear: null,
+      graduationYear: single,
+      status: single >= currentYear ? "currently_studying" : "graduated",
+    };
+  }
+
+  return { startYear: null, graduationYear: null, status: null };
+}
+
+function stripDatesAndGrades(val: string): string {
+  return val
+    .replace(DATE_RANGE_REGEX, "")
+    .replace(/\b(?:(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+)?(?:19|20)\d{2}\b/gi, "")
+    .replace(/\b(?:Expected|Graduating|Present|Current|Ongoing)\b/gi, "")
+    .replace(/\b(?:CGPA|GPA|SGPA)\s*[:\-]?\s*[\d.]+(?:\s*\/\s*[\d.]+)?/gi, "")
+    .replace(/\b\d{1,2}(?:\.\d{1,2})?\s*(?:CGPA|GPA|SGPA|%)\b/gi, "")
+    .replace(/\(\s*\)/g, "")
+    .replace(/^[\s|—–,\-:]+/, "")
+    .replace(/[\s|—–,\-:]+$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractDegreeAndField(rawDegree: string): {
+  degree: string;
+  fieldOfStudy: string | null;
+} {
+  const cleaned = stripDatesAndGrades(rawDegree);
+  if (!cleaned) return { degree: "", fieldOfStudy: null };
+
+  // Pattern 1: "Bachelor of Engineering — Computer Engineering" or "B.Tech - Computer Science"
+  const dashSplit = cleaned.split(/\s*(?:—|–|\||\/|\s+-\s+)\s*/);
+  if (dashSplit.length >= 2) {
+    const degCandidate = dashSplit[0].trim();
+    const fieldCandidate = dashSplit.slice(1).join(" - ").trim();
+    if (DEGREE_LINE_REGEX.test(degCandidate) && fieldCandidate.length >= 2) {
+      return {
+        degree: sanitizeText(degCandidate, 150),
+        fieldOfStudy: sanitizeText(fieldCandidate, 150),
+      };
+    }
+  }
+
+  // Pattern 2: "Bachelor of Engineering in Computer Engineering" or "B.Tech in AI & DS"
+  const inMatch = cleaned.match(
+    /^((?:B\.?\s*Tech|M\.?\s*Tech|B\.?\s*E\.?|M\.?\s*E\.?|B\.?\s*Sc|M\.?\s*Sc|B\.?\s*Com|M\.?\s*Com|B\.?\s*Des|M\.?\s*Des|Bachelor(?:'s)?\s+of\s+[A-Za-z&]+|Master(?:'s)?\s+of\s+[A-Za-z&]+|BCA|MCA|MBA|Ph\.?\s*D|Diploma))\s+(?:in|of)\s+(.+)$/i
+  );
+  if (inMatch) {
+    return {
+      degree: sanitizeText(inMatch[1], 150),
+      fieldOfStudy: sanitizeText(inMatch[2], 150),
+    };
+  }
+
+  // Pattern 3: "B.E. (Computer Engineering)" or "B.Tech (CSE)"
+  const parenMatch = cleaned.match(/^([^(]+?)\s*\(([^)]+)\)\s*$/);
+  if (parenMatch && DEGREE_LINE_REGEX.test(parenMatch[1])) {
+    return {
+      degree: sanitizeText(parenMatch[1], 150),
+      fieldOfStudy: sanitizeText(parenMatch[2], 150),
+    };
+  }
+
+  // Pattern 4: "B.Tech Computer Science & Engineering"
+  const spaceMatch = cleaned.match(
+    /^((?:B\.?\s*Tech|M\.?\s*Tech|B\.?\s*E\.?|M\.?\s*E\.?|B\.?\s*Sc|M\.?\s*Sc|B\.?\s*Des|Bachelor\s+of\s+(?:Engineering|Technology|Science|Arts|Commerce|Design)|Master\s+of\s+(?:Engineering|Technology|Science|Business\s+Administration)|BCA|MCA|MBA))\s+([A-Za-z&.,\s]{3,})$/i
+  );
+  if (spaceMatch) {
+    return {
+      degree: sanitizeText(spaceMatch[1], 150),
+      fieldOfStudy: sanitizeText(spaceMatch[2], 150),
+    };
+  }
+
+  const degMatch = cleaned.match(DEGREE_LINE_REGEX);
+  return {
+    degree: sanitizeText(cleaned || (degMatch ? degMatch[0] : "Degree"), 150),
+    fieldOfStudy: null,
+  };
+}
+
+function extractAcademicInfoFromWindow(lines: string[]): string | null {
+  const details: string[] = [];
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+
+    const cgpaMatch = trimmed.match(
+      /(?:(?:CGPA|GPA|SGPA)\s*[:\-]?\s*[\d.]+(?:\s*\/\s*[\d.]+)?|\b\d{1,2}(?:\.\d{1,2})?\s*(?:CGPA|GPA|SGPA|%))/i
+    );
+    if (cgpaMatch) {
+      details.push(cgpaMatch[0].trim());
+    }
+
+    if (/^(?:relevant\s+coursework|coursework|courses)\s*[:\-]/i.test(trimmed)) {
+      details.push(trimmed);
+    }
+  }
+  const unique = Array.from(new Set(details));
+  return unique.length > 0 ? sanitizeText(unique.join(" · "), 300) : null;
+}
+
+export function parseEducation(lines: string[]): IEducationEntry[] {
   const entries: IEducationEntry[] = [];
-  const degreeRegex =
-    /(?:B\.?\s*Tech|M\.?\s*Tech|B\.?\s*E\.?|M\.?\s*E\.?|B\.?\s*Sc|M\.?\s*Sc|B\.?\s*Com|M\.?\s*Com|BCA|MCA|MBA|Ph\.?\s*D|B\.?\s*Des|Bachelor(?:'s)?(?:\s+of\s+[A-Za-z&\s]+)?|Master(?:'s)?(?:\s+of\s+[A-Za-z&\s]+)?)/i;
-  const collegeRegex =
-    /\b(IIT|NIT|IIIT|BITS|VIT|SRM|DTU|NSUT|IIEST|RVCE|PES|BMS|University|Institute|College|School|Academy|Polytechnic)\b/i;
 
-  const cleanLines = lines.filter((l) => !isCourseworkOrGradeLine(l));
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line || isCourseworkOrGradeLine(line) || isYearOrGradeOnlyLine(line)) continue;
 
-  for (let i = 0; i < cleanLines.length; i++) {
-    const line = cleanLines[i];
-    const hasCollege = collegeRegex.test(line);
-    const hasDegree = degreeRegex.test(line);
+    const hasInstitution = INSTITUTION_INDICATOR_REGEX.test(line);
+    const hasDegree = DEGREE_LINE_REGEX.test(line);
 
-    if (!hasCollege && !hasDegree) continue;
+    if (!hasInstitution && !hasDegree) continue;
 
-    // Look around at prev and next line for the paired institution or degree
-    const prev = i > 0 ? cleanLines[i - 1] : "";
-    const next = i + 1 < cleanLines.length ? cleanLines[i + 1] : "";
+    const prev = i > 0 ? lines[i - 1].trim() : "";
+    const next = i + 1 < lines.length ? lines[i + 1].trim() : "";
+    const third = i + 2 < lines.length ? lines[i + 2].trim() : "";
+    const fourth = i + 3 < lines.length ? lines[i + 3].trim() : "";
 
     let collegeRaw = "";
     let degreeRaw = "";
-    let contextWindow = line;
+    const windowLines: string[] = [line];
 
-    if (hasCollege && hasDegree) {
-      // Both on same line, e.g. "IIT Madras — B.Tech in Computer Science (2023 - 2027)"
+    if (hasInstitution && hasDegree) {
       const split = line.split(/\s*[|—–]\s*|\s+-\s+/);
-      const colPart = split.find((p) => collegeRegex.test(p)) ?? line;
-      const degPart = split.find((p) => degreeRegex.test(p)) ?? line;
-      collegeRaw = colPart;
-      degreeRaw = degPart;
-      contextWindow = `${line} ${next}`;
-    } else if (hasCollege) {
+      const colPart = split.find((p) => INSTITUTION_INDICATOR_REGEX.test(p)) ?? "";
+      const degPart = split.find((p) => DEGREE_LINE_REGEX.test(p)) ?? "";
+      if (colPart && degPart && colPart !== degPart) {
+        collegeRaw = colPart;
+        degreeRaw = degPart;
+      } else {
+        // Degree line itself mentions "Technology"/"Engineering" or college line contains degree phrase
+        degreeRaw = line;
+        if (next && INSTITUTION_INDICATOR_REGEX.test(next) && !DEGREE_LINE_REGEX.test(next)) {
+          collegeRaw = next;
+          windowLines.push(next);
+          i += 1;
+        } else if (colPart) {
+          collegeRaw = colPart;
+        }
+      }
+    } else if (hasInstitution) {
       collegeRaw = line;
-      if (degreeRegex.test(next)) {
+      if (next && DEGREE_LINE_REGEX.test(next)) {
         degreeRaw = next;
-        contextWindow = `${line} ${next}`;
+        windowLines.push(next);
         i += 1;
-      } else if (degreeRegex.test(prev) && entries.length === 0) {
+      } else if (prev && DEGREE_LINE_REGEX.test(prev) && !INSTITUTION_INDICATOR_REGEX.test(prev)) {
         degreeRaw = prev;
-        contextWindow = `${prev} ${line}`;
+        windowLines.unshift(prev);
       }
     } else if (hasDegree) {
       degreeRaw = line;
-      if (collegeRegex.test(prev)) {
-        collegeRaw = prev;
-        contextWindow = `${prev} ${line}`;
-      } else if (collegeRegex.test(next)) {
+      if (next && INSTITUTION_INDICATOR_REGEX.test(next)) {
         collegeRaw = next;
-        contextWindow = `${line} ${next}`;
+        windowLines.push(next);
         i += 1;
+      } else if (prev && INSTITUTION_INDICATOR_REGEX.test(prev)) {
+        collegeRaw = prev;
+        windowLines.unshift(prev);
       }
     }
 
-    const stripDatesAndMeta = (val: string) =>
-      val
-        .replace(DATE_RANGE_REGEX, "")
-        .replace(/\b(20\d{2}|19\d{2})\b/g, "")
-        .replace(/\b(?:CGPA|GPA|SGPA)\s*[:\-]?\s*[\d./]+/gi, "")
-        .replace(/\s*[|—–,-]+\s*$/, "")
-        .trim();
+    // Consume trailing date-only, CGPA, or coursework lines belonging to this entry
+    for (const trailing of [next, third, fourth]) {
+      if (!trailing || windowLines.includes(trailing)) continue;
+      if (isYearOrGradeOnlyLine(trailing) || isCourseworkOrGradeLine(trailing)) {
+        windowLines.push(trailing);
+      } else if (
+        INSTITUTION_INDICATOR_REGEX.test(trailing) ||
+        DEGREE_LINE_REGEX.test(trailing)
+      ) {
+        break;
+      }
+    }
 
-    const college = sanitizeText(stripDatesAndMeta(collegeRaw), 200);
-    const degreeMatch = degreeRaw.match(degreeRegex);
-    const cleanedDegree = sanitizeText(
-      stripDatesAndMeta(degreeRaw) || (degreeMatch ? degreeMatch[0] : "Degree"),
-      150
-    );
-    const gradYear = extractEndGraduationYear(contextWindow);
+    const college = sanitizeText(stripDatesAndGrades(collegeRaw), 200);
+    const { degree, fieldOfStudy } = extractDegreeAndField(degreeRaw);
+    const contextText = windowLines.join(" ");
+    const { startYear, graduationYear, status } = extractEducationYearsAndStatus(contextText);
+    const academicInfo = extractAcademicInfoFromWindow(windowLines);
 
-    if (college && !isCourseworkOrGradeLine(college)) {
+    if (college || degree) {
+      const normalizedCollege = college || "University / College (verify from resume)";
       const exists = entries.some(
-        (e) => e.college.toLowerCase() === college.toLowerCase()
+        (e) =>
+          e.college.toLowerCase() === normalizedCollege.toLowerCase() &&
+          e.degree.toLowerCase() === (degree || "Degree").toLowerCase()
       );
-      if (!exists) {
+      if (!exists && (college || !isCourseworkOrGradeLine(degree))) {
         entries.push({
-          college,
-          degree: cleanedDegree || "Bachelor's Degree",
-          fieldOfStudy: null,
-          graduationYear: gradYear,
+          college: normalizedCollege,
+          degree: degree || "Degree",
+          fieldOfStudy,
+          startYear,
+          graduationYear,
+          status,
+          academicInfo,
         });
       }
     }
@@ -728,6 +922,127 @@ function parseAchievements(lines: string[]): string[] {
   return merged.slice(0, 8);
 }
 
+const aiEducationItemSchema = z.object({
+  college: z.string().trim().min(2).max(200),
+  degree: z.string().trim().min(1).max(150),
+  fieldOfStudy: z.string().trim().max(150).nullable().optional(),
+  startYear: z.number().int().min(1950).max(2040).nullable().optional(),
+  graduationYear: z.number().int().min(1950).max(2040).nullable().optional(),
+  status: z.enum(["currently_studying", "graduated"]).nullable().optional(),
+  academicInfo: z.string().trim().max(300).nullable().optional(),
+});
+
+const aiEducationPayloadSchema = z.object({
+  education: z.array(aiEducationItemSchema).max(4),
+});
+
+async function extractEducationWithGroq(
+  excerpt: string,
+  fullRawText: string
+): Promise<IEducationEntry[]> {
+  const apiKey = getEnv().GROQ_API_KEY;
+  if (!apiKey || excerpt.trim().length < 15) return [];
+
+  const models = Array.from(
+    new Set([getGroqModel(), "openai/gpt-oss-120b", "qwen/qwen3.8-27b"])
+  );
+
+  const systemPrompt = [
+    "Extract ONLY education records literally present in the candidate resume excerpt.",
+    "STRICT GROUNDING: Never guess or fabricate missing fields. Leave fieldOfStudy, startYear, graduationYear, status, or academicInfo as null if not stated.",
+    "startYear and graduationYear MUST be 4-digit integers (e.g. 2023, 2027) or null—never strings or timestamps.",
+    'status must be "currently_studying", "graduated", or null.',
+    'Return ONLY valid JSON: { "education": [{ "college": string, "degree": string, "fieldOfStudy": string | null, "startYear": number | null, "graduationYear": number | null, "status": "currently_studying" | "graduated" | null, "academicInfo": string | null }] }.',
+  ].join("\n");
+
+  const normalizedCorpus = fullRawText.toLowerCase();
+
+  for (const model of models) {
+    try {
+      const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          max_tokens: 800,
+          ...(model.startsWith("openai/gpt-oss") ? { reasoning_effort: "low" } : {}),
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: excerpt.slice(0, 2500) },
+          ],
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (!response.ok) continue;
+
+      const data = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const rawContent = data.choices?.[0]?.message?.content;
+      if (!rawContent) continue;
+
+      const cleaned = rawContent
+        .replace(/<think>[\s\S]*?<\/think>/gi, "")
+        .trim()
+        .replace(/^```json\s*/i, "")
+        .replace(/^```\s*/i, "")
+        .replace(/```$/i, "")
+        .trim();
+      const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+      const parsedJson = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned) as unknown;
+      const validated = aiEducationPayloadSchema.safeParse(parsedJson);
+      if (!validated.success) continue;
+
+      const grounded: IEducationEntry[] = [];
+      for (const item of validated.data.education) {
+        // Verify institution words and years actually exist in raw resume text
+        const collegeKeywords = item.college
+          .toLowerCase()
+          .split(/\s+/)
+          .filter((w) => w.length >= 4);
+        const collegeGrounded =
+          collegeKeywords.length === 0 ||
+          collegeKeywords.some((w) => normalizedCorpus.includes(w));
+        if (!collegeGrounded) continue;
+
+        const startYear =
+          item.startYear != null && normalizedCorpus.includes(String(item.startYear))
+            ? item.startYear
+            : null;
+        const graduationYear =
+          item.graduationYear != null && normalizedCorpus.includes(String(item.graduationYear))
+            ? item.graduationYear
+            : null;
+
+        grounded.push({
+          college: sanitizeText(item.college, 200),
+          degree: sanitizeText(item.degree, 150),
+          fieldOfStudy: item.fieldOfStudy ? sanitizeText(item.fieldOfStudy, 150) : null,
+          startYear,
+          graduationYear:
+            startYear != null && graduationYear != null && startYear > graduationYear
+              ? null
+              : graduationYear,
+          status: item.status ?? null,
+          academicInfo: item.academicInfo ? sanitizeText(item.academicInfo, 300) : null,
+        });
+      }
+
+      if (grounded.length > 0) return grounded;
+    } catch {
+      // Fallback safely to deterministic parser output
+    }
+  }
+
+  return [];
+}
+
 /**
  * Validates a PDF buffer and extracts structured candidate details strictly from
  * the visual layout and links present in the uploaded PDF without fabricating any fields.
@@ -791,7 +1106,41 @@ export async function parseResumePdf(buffer: Buffer): Promise<ParsedResumeResult
 
   const sections = splitSections(lines);
   const skills = extractSkillsFromText(rawText);
-  const education = parseEducation(sections.education.length > 0 ? sections.education : lines);
+  let education = parseEducation(sections.education.length > 0 ? sections.education : lines);
+
+  const needsAiEducationHelp =
+    education.length === 0 ||
+    education.some((e) => !e.fieldOfStudy || e.startYear == null || e.graduationYear == null);
+
+  if (needsAiEducationHelp && getEnv().GROQ_API_KEY) {
+    const excerpt =
+      sections.education.length > 0 ? sections.education.join("\n") : rawText.slice(0, 2500);
+    const aiEducation = await extractEducationWithGroq(excerpt, rawText);
+    if (aiEducation.length > 0) {
+      if (education.length === 0) {
+        education = aiEducation;
+      } else {
+        education = education.map((det, idx) => {
+          const match =
+            aiEducation.find(
+              (ai) =>
+                ai.college.toLowerCase().includes(det.college.toLowerCase().slice(0, 8)) ||
+                det.college.toLowerCase().includes(ai.college.toLowerCase().slice(0, 8))
+            ) ?? aiEducation[idx];
+          if (!match) return det;
+          return {
+            college: det.college || match.college,
+            degree: det.degree || match.degree,
+            fieldOfStudy: det.fieldOfStudy ?? match.fieldOfStudy ?? null,
+            startYear: det.startYear ?? match.startYear ?? null,
+            graduationYear: det.graduationYear ?? match.graduationYear ?? null,
+            status: det.status ?? match.status ?? null,
+            academicInfo: det.academicInfo ?? match.academicInfo ?? null,
+          };
+        });
+      }
+    }
+  }
 
   const parsedInternshipsSection = parseExperienceBlock(sections.internships);
   const parsedExperienceSection = parseExperienceBlock(sections.experience);

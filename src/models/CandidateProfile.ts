@@ -1,10 +1,15 @@
 import mongoose, { Schema, type Model } from "mongoose";
 
+export type EducationStatus = "currently_studying" | "graduated";
+
 export interface IEducationEntry {
   college: string;
   degree: string;
   fieldOfStudy?: string | null;
+  startYear?: number | null;
   graduationYear?: number | null;
+  status?: EducationStatus | null;
+  academicInfo?: string | null;
 }
 
 export interface IExperienceEntry {
@@ -58,7 +63,14 @@ const EducationSchema = new Schema<IEducationEntry>(
     college: { type: String, required: true, trim: true, maxlength: 200 },
     degree: { type: String, required: true, trim: true, maxlength: 150 },
     fieldOfStudy: { type: String, trim: true, maxlength: 150, default: null },
-    graduationYear: { type: Number, min: 1970, max: 2040, default: null },
+    startYear: { type: Number, min: 1950, max: 2040, default: null },
+    graduationYear: { type: Number, min: 1950, max: 2040, default: null },
+    status: {
+      type: String,
+      enum: ["currently_studying", "graduated"],
+      default: null,
+    },
+    academicInfo: { type: String, trim: true, maxlength: 300, default: null },
   },
   { _id: false }
 );

@@ -28,13 +28,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-
-interface EducationItem {
-  college: string;
-  degree: string;
-  fieldOfStudy?: string | null;
-  graduationYear?: number | null;
-}
+import {
+  toEducationFormRow,
+  toEducationPayload,
+  validateEducationRow,
+  type EducationFormRow,
+} from "@/lib/education-helpers";
+import type { IEducationEntry } from "@/models/CandidateProfile";
 
 interface ExperienceItem {
   company: string;
@@ -58,7 +58,7 @@ interface ProfileState {
   portfolioUrl: string;
   headline: string;
   bio: string;
-  education: EducationItem[];
+  education: EducationFormRow[];
   skills: string[];
   internships: ExperienceItem[];
   experience: ExperienceItem[];
@@ -158,7 +158,11 @@ export function ProfileWizard({ mode }: { mode: "onboarding" | "profile" }) {
       try {
         const res = await fetch("/api/profile");
         if (!res.ok) throw new Error("Failed to load profile");
-        const data = (await res.json()) as { profile: Partial<ProfileState> };
+        const data = (await res.json()) as {
+          profile: Omit<Partial<ProfileState>, "education"> & {
+            education?: IEducationEntry[];
+          };
+        };
         if (!active || !data.profile) return;
         const p = data.profile;
         setForm({
@@ -169,7 +173,7 @@ export function ProfileWizard({ mode }: { mode: "onboarding" | "profile" }) {
           portfolioUrl: p.portfolioUrl || "",
           headline: p.headline || "",
           bio: p.bio || "",
-          education: p.education || [],
+          education: (p.education || []).map(toEducationFormRow),
           skills: p.skills || [],
           internships: p.internships || [],
           experience: p.experience || [],
@@ -227,7 +231,7 @@ export function ProfileWizard({ mode }: { mode: "onboarding" | "profile" }) {
           linkedinUrl: string | null;
           portfolioUrl: string | null;
           skills: string[];
-          education: EducationItem[];
+          education: IEducationEntry[];
           internships: ExperienceItem[];
           experience: ExperienceItem[];
           projects: ProjectItem[];
@@ -245,6 +249,7 @@ export function ProfileWizard({ mode }: { mode: "onboarding" | "profile" }) {
       setParseWarnings(parsed.warnings || []);
 
       const hasNewWork = parsed.internships.length > 0 || parsed.experience.length > 0;
+      const parsedEducationRows = (parsed.education || []).map(toEducationFormRow);
       setForm((prev) => ({
         ...prev,
         resumeFileName: data.fileName || file.name,
@@ -253,7 +258,7 @@ export function ProfileWizard({ mode }: { mode: "onboarding" | "profile" }) {
         linkedinUrl: prev.linkedinUrl || parsed.linkedinUrl || "",
         portfolioUrl: prev.portfolioUrl || parsed.portfolioUrl || "",
         skills: Array.from(new Set([...prev.skills, ...parsed.skills])),
-        education: parsed.education.length > 0 ? parsed.education : prev.education,
+        education: parsedEducationRows.length > 0 ? parsedEducationRows : prev.education,
         internships: hasNewWork ? parsed.internships : prev.internships,
         experience: hasNewWork ? parsed.experience : prev.experience,
         projects: parsed.projects.length > 0 ? parsed.projects : prev.projects,
@@ -302,6 +307,21 @@ export function ProfileWizard({ mode }: { mode: "onboarding" | "profile" }) {
       return;
     }
 
+    for (let idx = 0; idx < form.education.length; idx++) {
+      const check = validateEducationRow(form.education[idx]);
+      if (!check.isValid) {
+        const message =
+          check.collegeError ||
+          check.degreeError ||
+          check.startYearError ||
+          check.graduationYearError ||
+          check.rangeError ||
+          "Please fix invalid education details.";
+        toast.error(`Education entry ${idx + 1}: ${message}`);
+        return;
+      }
+    }
+
     setSaving(true);
     try {
       const res = await fetch("/api/profile", {
@@ -309,6 +329,7 @@ export function ProfileWizard({ mode }: { mode: "onboarding" | "profile" }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...form,
+          education: form.education.map(toEducationPayload),
           location: form.location || null,
           linkedinUrl: form.linkedinUrl || null,
           portfolioUrl: form.portfolioUrl || null,
@@ -317,14 +338,25 @@ export function ProfileWizard({ mode }: { mode: "onboarding" | "profile" }) {
           onboardingCompleted: true,
         }),
       });
-      const data = (await res.json()) as { error?: string; profile?: ProfileState };
+      const data = (await res.json()) as {
+        error?: string;
+        profile?: Omit<Partial<ProfileState>, "education"> & {
+          education?: IEducationEntry[];
+        };
+      };
       if (!res.ok) {
         toast.error(data.error || "Unable to save profile.");
         return;
       }
 
-      if (data.profile?.profileCompletion !== undefined) {
-        setForm((prev) => ({ ...prev, profileCompletion: data.profile?.profileCompletion }));
+      if (data.profile) {
+        setForm((prev) => ({
+          ...prev,
+          profileCompletion: data.profile?.profileCompletion ?? prev.profileCompletion,
+          education: data.profile?.education
+            ? data.profile.education.map(toEducationFormRow)
+            : prev.education,
+        }));
       }
 
       toast.success("Profile saved");
@@ -536,7 +568,9 @@ export function ProfileWizard({ mode }: { mode: "onboarding" | "profile" }) {
             <CardHeader className="flex flex-row items-center justify-between">
               <div>
                 <CardTitle>Education</CardTitle>
-                <CardDescription>Colleges, degrees, and graduation years.</CardDescription>
+                <CardDescription>
+                  Colleges, degrees, specialisations, start years, and expected or completed graduation years.
+                </CardDescription>
               </div>
               <Button
                 type="button"
@@ -547,7 +581,7 @@ export function ProfileWizard({ mode }: { mode: "onboarding" | "profile" }) {
                     ...prev,
                     education: [
                       ...prev.education,
-                      { college: "", degree: "", fieldOfStudy: "", graduationYear: null },
+                      toEducationFormRow({ college: "", degree: "" }),
                     ],
                   }))
                 }
@@ -562,69 +596,201 @@ export function ProfileWizard({ mode }: { mode: "onboarding" | "profile" }) {
                   No education entries added yet. Click &ldquo;Add education&rdquo; or upload a PDF resume.
                 </p>
               ) : (
-                form.education.map((edu, idx) => (
-                  <div
-                    key={idx}
-                    className="grid gap-3 rounded-md border border-neutral-200 bg-neutral-50/40 p-4 sm:grid-cols-4"
-                  >
-                    <div className="sm:col-span-2 space-y-1">
-                      <Label>College / University</Label>
-                      <Input
-                        value={edu.college}
-                        onChange={(e) => {
-                          const next = [...form.education];
-                          next[idx] = { ...edu, college: e.target.value };
-                          setForm({ ...form, education: next });
-                        }}
-                        placeholder="IIT Madras"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <Label>Degree</Label>
-                      <Input
-                        value={edu.degree}
-                        onChange={(e) => {
-                          const next = [...form.education];
-                          next[idx] = { ...edu, degree: e.target.value };
-                          setForm({ ...form, education: next });
-                        }}
-                        placeholder="B.Tech"
-                      />
-                    </div>
-                    <div className="flex items-end gap-2">
-                      <div className="flex-1 space-y-1">
-                        <Label>Grad year</Label>
-                        <Input
-                          type="number"
-                          value={edu.graduationYear ?? ""}
-                          onChange={(e) => {
-                            const next = [...form.education];
-                            next[idx] = {
-                              ...edu,
-                              graduationYear: e.target.value ? Number(e.target.value) : null,
-                            };
-                            setForm({ ...form, education: next });
-                          }}
-                          placeholder="2026"
-                        />
+                form.education.map((edu, idx) => {
+                  const validation = validateEducationRow(edu);
+                  const showYearError =
+                    validation.startYearError ||
+                    validation.graduationYearError ||
+                    validation.rangeError;
+
+                  return (
+                    <div
+                      key={idx}
+                      className="space-y-3 rounded-md border border-neutral-200 bg-neutral-50/40 p-4"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-xs font-medium text-neutral-600">
+                          Education #{idx + 1}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          onClick={() =>
+                            setForm((prev) => ({
+                              ...prev,
+                              education: prev.education.filter((_, i) => i !== idx),
+                            }))
+                          }
+                          aria-label="Remove education"
+                          className="h-7 w-7"
+                        >
+                          <Trash2 className="h-4 w-4 text-neutral-500" />
+                        </Button>
                       </div>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        onClick={() =>
-                          setForm({
-                            ...form,
-                            education: form.education.filter((_, i) => i !== idx),
-                          })
-                        }
-                        aria-label="Remove education"
-                      >
-                        <Trash2 className="h-4 w-4 text-neutral-500" />
-                      </Button>
+
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        <div className="sm:col-span-2 space-y-1">
+                          <Label>College / University *</Label>
+                          <Input
+                            value={edu.college}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              setForm((prev) => ({
+                                ...prev,
+                                education: prev.education.map((item, i) =>
+                                  i === idx ? { ...item, college: value } : item
+                                ),
+                              }));
+                            }}
+                            placeholder="Anjuman-I-Islam's Kalsekar Technical Campus"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <Label>Degree *</Label>
+                          <Input
+                            value={edu.degree}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              setForm((prev) => ({
+                                ...prev,
+                                education: prev.education.map((item, i) =>
+                                  i === idx ? { ...item, degree: value } : item
+                                ),
+                              }));
+                            }}
+                            placeholder="Bachelor of Engineering"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <Label>Field of study</Label>
+                          <Input
+                            value={edu.fieldOfStudy}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              setForm((prev) => ({
+                                ...prev,
+                                education: prev.education.map((item, i) =>
+                                  i === idx ? { ...item, fieldOfStudy: value } : item
+                                ),
+                              }));
+                            }}
+                            placeholder="Computer Engineering"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        <div className="space-y-1">
+                          <Label>Start year</Label>
+                          <Input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={4}
+                            value={edu.startYearText}
+                            onChange={(e) => {
+                              const value = e.target.value.replace(/[^\d]/g, "").slice(0, 4);
+                              setForm((prev) => ({
+                                ...prev,
+                                education: prev.education.map((item, i) =>
+                                  i === idx ? { ...item, startYearText: value } : item
+                                ),
+                              }));
+                            }}
+                            onBlur={(e) => {
+                              const trimmed = e.target.value.trim();
+                              setForm((prev) => ({
+                                ...prev,
+                                education: prev.education.map((item, i) =>
+                                  i === idx ? { ...item, startYearText: trimmed } : item
+                                ),
+                              }));
+                            }}
+                            placeholder="2023"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <Label>Graduation year</Label>
+                          <Input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={4}
+                            value={edu.graduationYearText}
+                            onChange={(e) => {
+                              const value = e.target.value.replace(/[^\d]/g, "").slice(0, 4);
+                              setForm((prev) => ({
+                                ...prev,
+                                education: prev.education.map((item, i) =>
+                                  i === idx ? { ...item, graduationYearText: value } : item
+                                ),
+                              }));
+                            }}
+                            onBlur={(e) => {
+                              const trimmed = e.target.value.trim();
+                              setForm((prev) => ({
+                                ...prev,
+                                education: prev.education.map((item, i) =>
+                                  i === idx ? { ...item, graduationYearText: trimmed } : item
+                                ),
+                              }));
+                            }}
+                            placeholder="2027"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <Label>Status</Label>
+                          <Select
+                            value={edu.status || "unspecified"}
+                            onValueChange={(val) => {
+                              const nextStatus =
+                                val === "currently_studying" || val === "graduated" ? val : "";
+                              setForm((prev) => ({
+                                ...prev,
+                                education: prev.education.map((item, i) =>
+                                  i === idx ? { ...item, status: nextStatus } : item
+                                ),
+                              }));
+                            }}
+                          >
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select status" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="unspecified">Select status</SelectItem>
+                              <SelectItem value="currently_studying">Currently studying</SelectItem>
+                              <SelectItem value="graduated">Graduated</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div className="space-y-1">
+                          <Label>CGPA / Academic details</Label>
+                          <Input
+                            value={edu.academicInfo}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              setForm((prev) => ({
+                                ...prev,
+                                education: prev.education.map((item, i) =>
+                                  i === idx ? { ...item, academicInfo: value } : item
+                                ),
+                              }));
+                            }}
+                            placeholder="e.g. 9.87 CGPA"
+                          />
+                        </div>
+                      </div>
+
+                      {showYearError && (
+                        <p className="text-xs font-medium text-red-600">{showYearError}</p>
+                      )}
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </CardContent>
           </Card>
@@ -633,7 +799,7 @@ export function ProfileWizard({ mode }: { mode: "onboarding" | "profile" }) {
             <CardHeader>
               <CardTitle>Skills &amp; Technologies</CardTitle>
               <CardDescription>
-                Used directly for deterministic skill overlap scoring (35% of startup match).
+                Used directly for technical skills alignment (30% of startup match).
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -1047,7 +1213,7 @@ export function ProfileWizard({ mode }: { mode: "onboarding" | "profile" }) {
           <CardHeader>
             <CardTitle>Career &amp; Startup Preferences</CardTitle>
             <CardDescription>
-              Used for role alignment (25%), industry fit (15%), and location fit (10%).
+              Used for role relevance (20%), industry interest (15%), and education/location fit (10%).
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">

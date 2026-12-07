@@ -53,7 +53,10 @@ export async function PUT(request: Request) {
         college: sanitizeText(e.college, 200),
         degree: sanitizeText(e.degree, 150),
         fieldOfStudy: e.fieldOfStudy ? sanitizeText(e.fieldOfStudy, 150) : null,
+        startYear: e.startYear ?? null,
         graduationYear: e.graduationYear ?? null,
+        status: e.status ?? null,
+        academicInfo: e.academicInfo ? sanitizeText(e.academicInfo, 300) : null,
       })),
       skills: sanitizeStringList(data.skills, 50, 60),
       internships: data.internships.map((item) => ({
